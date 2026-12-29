@@ -2,6 +2,8 @@
 name: Build NOVA NEWS APK
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 jobs:
@@ -43,7 +45,16 @@ jobs:
           cd app
           echo '/// <reference types="vite/client" />' > src/vite-env.d.ts
 
+      - name: Inspect news API integration
+        run: |
+          echo "=== package.json ==="
+          cat app/package.json
+          echo "=== API references in app source ==="
+          grep -RniE 'fetch\\(|axios|VITE_API|gnews|newsapi' app/src app/worker 2>/dev/null || true
+
       - name: Build Android APK
+        env:
+          VITE_API_BASE_URL: https://novanews.lofy744.workers.dev
         run: |
           cd app
           npm install
