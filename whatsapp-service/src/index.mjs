@@ -341,7 +341,7 @@ function startNewsScheduler() {
   newsTimer = setInterval(() => runNewsCycle(), NEWS_INTERVAL_MINUTES * 60 * 1000);
   console.log("NOVA NEWS scheduler enabled: every " + NEWS_INTERVAL_MINUTES + " minutes.");
 }
-\napp.listen(PORT, "0.0.0.0", () => {
+app.listen(PORT, "0.0.0.0", () => {
   console.log(`NOVA NEWS WhatsApp service listening on port ${PORT}`);
   startWhatsApp().catch((error) => console.error("WhatsApp startup failed:", error?.message || error));
   startNewsScheduler();
