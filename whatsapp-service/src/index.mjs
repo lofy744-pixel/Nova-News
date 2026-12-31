@@ -57,6 +57,7 @@ app.get("/health", (_req, res) => {
 
 app.use("/admin", requireAuth);
 app.use("/messages", requireAuth);
+app.use("/news", requireAuth);
 
 app.get("/admin/status", (_req, res) => {
   res.json({
