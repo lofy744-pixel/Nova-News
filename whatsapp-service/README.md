@@ -10,6 +10,9 @@ Set these as private environment variables on the host. Do not commit real value
 - `API_SECRET`: a long, random secret used to protect all admin and messaging endpoints. The service refuses to start if it is missing.
 - `WHATSAPP_PHONE`: the additional WhatsApp account number in international digits-only format.
 - `AUTH_DIR`: persistent session directory. On the existing SKYHOST volume, use `/data/whatsapp-auth`.
+- `NOVA_NEWS_GROUP_ID`: WhatsApp group JID ending in `@g.us`, obtained from `GET /messages/groups`.
+- `NEWS_INTERVAL_MINUTES`: publishing interval in minutes (default 30; minimum 15).
+- `NEWS_STATE_FILE`: persistent duplicate-prevention file; use `/data/nova-news-state.json`.
 
 The persistent volume must be mounted at `/data`. Never upload the auth directory or share its contents.
 
@@ -19,6 +22,8 @@ The persistent volume must be mounted at `/data`. Never upload the auth director
 - `GET /admin/status`: protected connection status and current pairing code.
 - `GET /messages/groups`: protected list of groups joined by the linked account.
 - `POST /messages/send-group`: protected single-message send to a selected group.
+- `GET /news/status`: protected scheduler status.
+- `POST /news/run`: protected manual news fetch and test publication.
 
 Every protected request requires `Authorization: Bearer API_SECRET`.
 
