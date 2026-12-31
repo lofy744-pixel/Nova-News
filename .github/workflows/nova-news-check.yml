@@ -1,0 +1,21 @@
+name: Validate NOVA NEWS WhatsApp service
+
+on:
+  push:
+    branches: [whatsapp-service]
+    paths:
+      - "whatsapp-service/**"
+      - ".github/workflows/nova-news-check.yml"
+  workflow_dispatch:
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check JavaScript syntax
+        working-directory: whatsapp-service
+        run: node --check src/index.mjs
