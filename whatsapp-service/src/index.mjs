@@ -202,7 +202,145 @@ async function startWhatsApp() {
   }
 }
 
-app.listen(PORT, "0.0.0.0", () => {
+
+const NEWS_GROUP_ID = (process.env.NOVA_NEWS_GROUP_ID || "").trim();
+const NEWS_INTERVAL_MINUTES = Math.max(15, Math.min(180, Number(process.env.NEWS_INTERVAL_MINUTES || 30)));
+const NEWS_STATE_FILE = process.env.NEWS_STATE_FILE || "/data/nova-news-state.json";
+const NEWS_FEEDS = [
+  ["العالم", "WORLD"], ["الاقتصاد", "BUSINESS"], ["التكنولوجيا", "TECHNOLOGY"],
+  ["العلوم", "SCIENCE"], ["الرياضة", "SPORTS"], ["الصحة", "HEALTH"], ["الترفيه", "ENTERTAINMENT"],
+].map(([label, topic]) => ({
+  label,
+  url: "https://news.google.com/rss/headlines/section/topic/" + topic + "?hl=ar&gl=EG&ceid=EG:ar",
+}));
+
+let newsTimer = null;
+let newsBusy = false;
+let lastNewsRun = null;
+let lastNewsError = null;
+let sentNews = new Set();
+
+function xmlText(value = "") {
+  return value.replace(/^<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>$/i, "$1")
+    .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
+    .replace(/&#(\\d+);/g, (_m, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_m, n) => String.fromCodePoint(parseInt(n, 16))).trim();
+}
+
+function xmlTag(block, tag) {
+  const match = block.match(new RegExp("<" + tag + "(?:\\s[^>]*)?>([\\s\\S]*?)</" + tag + ">", "i"));
+  return match ? xmlText(match[1]) : "";
+}
+
+function parseRss(xml, category) {
+  const items = [];
+  const blocks = xml.match(/<item(?:\\s[^>]*)?>[\\s\\S]*?<\\/item>/gi) || [];
+  for (const item of blocks) {
+    const title = xmlTag(item, "title");
+    const link = xmlTag(item, "link") || xmlTag(item, "guid");
+    const source = xmlTag(item, "source") || "مصدر إخباري";
+    const parsedDate = Date.parse(xmlTag(item, "pubDate"));
+    if (title && link && /^https?:\\/\\//i.test(link)) {
+      items.push({ title, link, source, category, timestamp: Number.isFinite(parsedDate) ? parsedDate : Date.now() });
+    }
+  }
+  return items;
+}
+
+function loadNewsState() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(NEWS_STATE_FILE, "utf8"));
+    if (Array.isArray(parsed.sent)) sentNews = new Set(parsed.sent.slice(-1500));
+  } catch { sentNews = new Set(); }
+}
+
+function saveNewsState() {
+  const temp = NEWS_STATE_FILE + ".tmp";
+  fs.mkdirSync(path.dirname(NEWS_STATE_FILE), { recursive: true });
+  fs.writeFileSync(temp, JSON.stringify({ sent: [...sentNews].slice(-1500), updatedAt: new Date().toISOString() }));
+  fs.renameSync(temp, NEWS_STATE_FILE);
+}
+
+async function fetchNewsFeed(feed) {
+  const response = await fetch(feed.url, {
+    headers: { "user-agent": "NOVA-NEWS/1.0 (Arabic news digest)" },
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!response.ok) throw new Error("News feed HTTP " + response.status);
+  return parseRss(await response.text(), feed.label);
+}
+
+function formatNewsDigest(items) {
+  const lines = ["🌍 *NOVA NEWS | موجز الأخبار العالمية*",
+    "🕒 " + new Date().toLocaleString("ar-EG", { timeZone: "Africa/Cairo" }), ""];
+  items.forEach((item, index) => {
+    lines.push((index + 1) + ") *" + item.title + "*");
+    lines.push("🏷️ " + item.category + " | " + item.source);
+    lines.push("🔗 " + item.link, "");
+  });
+  lines.push("المصادر: أخبار Google والمؤسسات الإخبارية | افتح الرابط للاطلاع على الخبر الأصلي.");
+  return lines.join("\\n").slice(0, 3900);
+}
+
+async function runNewsCycle() {
+  if (newsBusy) return { success: false, reason: "busy" };
+  if (!NEWS_GROUP_ID || !NEWS_GROUP_ID.endsWith("@g.us")) return { success: false, reason: "NOVA_NEWS_GROUP_ID is not configured" };
+  if (!sock || !connected) return { success: false, reason: "WhatsApp is not connected" };
+  newsBusy = true;
+  try {
+    const results = await Promise.allSettled(NEWS_FEEDS.map(fetchNewsFeed));
+    const articles = results.flatMap((r) => r.status === "fulfilled" ? r.value : []);
+    const unique = new Map();
+    for (const article of articles) {
+      const key = article.link.split("?")[0];
+      if (!sentNews.has(key) && !unique.has(key)) unique.set(key, article);
+    }
+    const fresh = [...unique.values()]
+      .filter((a) => a.timestamp > Date.now() - 24 * 60 * 60 * 1000)
+      .sort((a, b) => b.timestamp - a.timestamp).slice(0, 3);
+    if (!fresh.length) {
+      lastNewsRun = new Date().toISOString();
+      lastNewsError = results.every((r) => r.status === "rejected") ? "All news feeds failed" : null;
+      return { success: true, sent: 0, message: "No new articles" };
+    }
+    await sock.sendMessage(NEWS_GROUP_ID, { text: formatNewsDigest(fresh) });
+    for (const article of fresh) sentNews.add(article.link.split("?")[0]);
+    saveNewsState();
+    lastNewsRun = new Date().toISOString();
+    lastNewsError = null;
+    console.log("NOVA NEWS published " + fresh.length + " new articles.");
+    return { success: true, sent: fresh.length };
+  } catch (error) {
+    lastNewsError = error?.message || String(error);
+    console.error("NOVA NEWS cycle failed:", lastNewsError);
+    return { success: false, reason: "News cycle failed" };
+  } finally { newsBusy = false; }
+}
+
+app.get("/news/status", (_req, res) => {
+  res.json({ enabled: Boolean(NEWS_GROUP_ID), groupConfigured: Boolean(NEWS_GROUP_ID),
+    intervalMinutes: NEWS_INTERVAL_MINUTES, lastRun: lastNewsRun, lastError: lastNewsError,
+    connected, sentHistoryCount: sentNews.size });
+});
+
+app.post("/news/run", async (_req, res) => {
+  const result = await runNewsCycle();
+  res.status(result.success ? 200 : 503).json(result);
+});
+
+function startNewsScheduler() {
+  loadNewsState();
+  if (!NEWS_GROUP_ID) {
+    console.log("NOVA NEWS scheduler is waiting for NOVA_NEWS_GROUP_ID.");
+    return;
+  }
+  if (newsTimer) clearInterval(newsTimer);
+  setTimeout(() => runNewsCycle(), 20000);
+  newsTimer = setInterval(() => runNewsCycle(), NEWS_INTERVAL_MINUTES * 60 * 1000);
+  console.log("NOVA NEWS scheduler enabled: every " + NEWS_INTERVAL_MINUTES + " minutes.");
+}
+\napp.listen(PORT, "0.0.0.0", () => {
   console.log(`NOVA NEWS WhatsApp service listening on port ${PORT}`);
-  startWhatsApp().catch((error) => console.error("WhatsApp startup failed:", error?.message || error));
+  startWhatsApp().catch((error) => console.error("WhatsApp startup failed:", error?.message || error));\n  startNewsScheduler();
 });
