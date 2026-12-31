@@ -25,7 +25,7 @@ if (!/^\d{8,15}$/.test(PHONE)) {
   throw new Error("WHATSAPP_PHONE must contain 8–15 international digits, without + or spaces.");
 }
 
-fs.mkdirSync(path.dirname(AUTH_DIR), { recursive: true });
+fs.mkdirSync(AUTH_DIR, { recursive: true });
 
 let sock = null;
 let connected = false;
@@ -163,6 +163,10 @@ async function startWhatsApp() {
       }
 
       if (connection === "close") {
+        if (pairingTimer) {
+          clearTimeout(pairingTimer);
+          pairingTimer = null;
+        }
         connected = false;
         pairingCode = null;
         const statusCode = lastDisconnect?.error?.output?.statusCode;
