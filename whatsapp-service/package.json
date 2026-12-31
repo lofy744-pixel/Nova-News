@@ -1,0 +1,17 @@
+{
+  "name": "nova-news-whatsapp-service",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/index.mjs"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "7.4.0",
+    "express": "4.21.2",
+    "pino": "9.6.0"
+  }
+}
