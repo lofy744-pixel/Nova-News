@@ -221,27 +221,27 @@ let lastNewsError = null;
 let sentNews = new Set();
 
 function xmlText(value = "") {
-  return value.replace(/^<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>$/i, "$1")
+  return value.replace(/^<!\[CDATA\[([\s\S]*?)\]\]>$/i, "$1")
     .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
-    .replace(/&#(\\d+);/g, (_m, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#(\d+);/g, (_m, n) => String.fromCodePoint(Number(n)))
     .replace(/&#x([0-9a-f]+);/gi, (_m, n) => String.fromCodePoint(parseInt(n, 16))).trim();
 }
 
 function xmlTag(block, tag) {
-  const match = block.match(new RegExp("<" + tag + "(?:\\s[^>]*)?>([\\s\\S]*?)</" + tag + ">", "i"));
+  const match = block.match(new RegExp("<" + tag + "(?:\s[^>]*)?>([\s\S]*?)</" + tag + ">", "i"));
   return match ? xmlText(match[1]) : "";
 }
 
 function parseRss(xml, category) {
   const items = [];
-  const blocks = xml.match(/<item(?:\\s[^>]*)?>[\\s\\S]*?<\\/item>/gi) || [];
+  const blocks = xml.match(/<item(?:\s[^>]*)?>[\s\S]*?<\/item>/gi) || [];
   for (const item of blocks) {
     const title = xmlTag(item, "title");
     const link = xmlTag(item, "link") || xmlTag(item, "guid");
     const source = xmlTag(item, "source") || "مصدر إخباري";
     const parsedDate = Date.parse(xmlTag(item, "pubDate"));
-    if (title && link && /^https?:\\/\\//i.test(link)) {
+    if (title && link && /^https?:\/\//i.test(link)) {
       items.push({ title, link, source, category, timestamp: Number.isFinite(parsedDate) ? parsedDate : Date.now() });
     }
   }
@@ -280,7 +280,7 @@ function formatNewsDigest(items) {
     lines.push("🔗 " + item.link, "");
   });
   lines.push("المصادر: أخبار Google والمؤسسات الإخبارية | افتح الرابط للاطلاع على الخبر الأصلي.");
-  return lines.join("\\n").slice(0, 3900);
+  return lines.join("\n").slice(0, 3900);
 }
 
 async function runNewsCycle() {
