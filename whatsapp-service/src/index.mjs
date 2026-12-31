@@ -342,5 +342,6 @@ function startNewsScheduler() {
 }
 \napp.listen(PORT, "0.0.0.0", () => {
   console.log(`NOVA NEWS WhatsApp service listening on port ${PORT}`);
-  startWhatsApp().catch((error) => console.error("WhatsApp startup failed:", error?.message || error));\n  startNewsScheduler();
+  startWhatsApp().catch((error) => console.error("WhatsApp startup failed:", error?.message || error));
+  startNewsScheduler();
 });
