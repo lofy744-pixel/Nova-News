@@ -358,20 +358,20 @@ async function handleTelegramUpdate(update) {
     return;
   }
 
-  const [command, ...args] = msg.text.trim().split(/\\s+/);
+  const [command, ...args] = msg.text.trim().split(/\s+/);
   let reply;
   switch ((command || "").split("@")[0].toLowerCase()) {
     case "/start":
-      reply = "مرحباً بك في NOVA NEWS CONTROL 👋\\n\\n/status — حالة الخدمة\\n/sendnow — إرسال الأخبار الآن\\n/pause — إيقاف النشر الدوري\\n/resume — استئناف النشر\\n/groups — عرض مجموعات واتساب\\n/setgroup <معرّف المجموعة> — تحديد مجموعة الأخبار\\n/pair — طلب رمز ربط واتساب (عند الحاجة)";
+      reply = "مرحباً بك في NOVA NEWS CONTROL 👋\n\n/status — حالة الخدمة\n/sendnow — إرسال الأخبار الآن\n/pause — إيقاف النشر الدوري\n/resume — استئناف النشر\n/groups — عرض مجموعات واتساب\n/setgroup <معرّف المجموعة> — تحديد مجموعة الأخبار\n/pair — طلب رمز ربط واتساب (عند الحاجة)";
       break;
     case "/status":
-      reply = "📊 NOVA NEWS STATUS\\nواتساب: " + (connected ? "متصل ✅" : "غير متصل ❌") +
-        "\\nالحساب مسجل: " + (registered ? "نعم" : "لا") +
-        "\\nمجموعة الأخبار: " + (NEWS_GROUP_ID || "غير محددة") +
-        "\\nالنشر الدوري: " + (newsPaused ? "متوقف مؤقتاً" : "مفعّل") +
-        "\\nالفاصل: " + NEWS_INTERVAL_MINUTES + " دقيقة" +
-        "\\nآخر تشغيل: " + (lastNewsRun || "لم يعمل بعد") +
-        "\\nآخر خطأ: " + (lastNewsError || "لا يوجد");
+      reply = "📊 NOVA NEWS STATUS\nواتساب: " + (connected ? "متصل ✅" : "غير متصل ❌") +
+        "\nالحساب مسجل: " + (registered ? "نعم" : "لا") +
+        "\nمجموعة الأخبار: " + (NEWS_GROUP_ID || "غير محددة") +
+        "\nالنشر الدوري: " + (newsPaused ? "متوقف مؤقتاً" : "مفعّل") +
+        "\nالفاصل: " + NEWS_INTERVAL_MINUTES + " دقيقة" +
+        "\nآخر تشغيل: " + (lastNewsRun || "لم يعمل بعد") +
+        "\nآخر خطأ: " + (lastNewsError || "لا يوجد");
       break;
     case "/sendnow": {
       const result = await runNewsCycle();
@@ -390,14 +390,14 @@ async function handleTelegramUpdate(update) {
       if (!sock || !connected) { reply = "⚠️ واتساب غير متصل حالياً."; break; }
       const groups = await sock.groupFetchAllParticipating();
       const list = Object.values(groups).sort((a, b) => (a.subject || "").localeCompare(b.subject || ""));
-      reply = list.length ? "👥 مجموعات واتساب:\\n" + list.map((g) => (g.subject || "مجموعة دون اسم") + "\\n" + g.id).join("\\n\\n") : "لم يتم العثور على مجموعات.";
-      if (reply.length > 3900) reply = reply.slice(0, 3900) + "\\n…";
+      reply = list.length ? "👥 مجموعات واتساب:\n" + list.map((g) => (g.subject || "مجموعة دون اسم") + "\n" + g.id).join("\n\n") : "لم يتم العثور على مجموعات.";
+      if (reply.length > 3900) reply = reply.slice(0, 3900) + "\n…";
       break;
     }
     case "/setgroup": {
       const groupId = (args[0] || "").trim();
-      if (!/^\\d+-\\d+@g\\.us$/.test(groupId)) {
-        reply = "أرسل معرّف المجموعة كاملاً بعد الأمر، ويجب أن ينتهي بـ @g.us. مثال:\\n/setgroup 123456789-123456@g.us";
+      if (!/^\d+-\d+@g\.us$/.test(groupId)) {
+        reply = "أرسل معرّف المجموعة كاملاً بعد الأمر، ويجب أن ينتهي بـ @g.us. مثال:\n/setgroup 123456789-123456@g.us";
         break;
       }
       NEWS_GROUP_ID = groupId;
@@ -409,7 +409,7 @@ async function handleTelegramUpdate(update) {
       if (registered || connected) { reply = "ℹ️ حساب واتساب مسجل أو متصل بالفعل؛ لا حاجة لرمز اقتران."; break; }
       try {
         const code = await requestPairingCode();
-        reply = "🔐 رمز ربط واتساب الخاص بك:\\n" + code + "\\n\\nأدخله في واتساب من الأجهزة المرتبطة. لا تشاركه مع أي شخص.";
+        reply = "🔐 رمز ربط واتساب الخاص بك:\n" + code + "\n\nأدخله في واتساب من الأجهزة المرتبطة. لا تشاركه مع أي شخص.";
       } catch (error) {
         reply = "⚠️ تعذر طلب رمز الربط: " + (error?.message || "خطأ غير معروف");
       }
