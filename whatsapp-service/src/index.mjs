@@ -32,11 +32,13 @@ let connected = false;
 let registered = false;
 let pairingCode = null;
 let pairingError = null;
+let pairingReadyPromise = null;
+let resolvePairingReady = null;
 let reconnectTimer = null;
 let lastPairingRequestAt = 0;
 let starting = false;
 
-const logger = pino({ level: "silent" });
+const logger = pino({ level: "warn" });
 
 function requireAuth(req, res, next) {
   const expected = Buffer.from(`Bearer ${API_SECRET}`);
@@ -76,6 +78,20 @@ async function requestPairingCode() {
     throw new Error("Pairing is temporarily rate-limited. Wait at least 5 minutes before trying again.");
   }
   lastPairingRequestAt = Date.now();
+  if (!pairingReadyPromise) {
+    throw new Error("WhatsApp pairing socket is not ready. Wait for the connection attempt and try later.");
+  }
+  let readyTimeout;
+  try {
+    await Promise.race([
+      pairingReadyPromise,
+      new Promise((_, reject) => {
+        readyTimeout = setTimeout(() => reject(new Error("WhatsApp did not provide a pairing challenge within 25 seconds.")), 25000);
+      }),
+    ]);
+  } finally {
+    if (readyTimeout) clearTimeout(readyTimeout);
+  }
   pairingError = null;
   pairingCode = null;
   const code = await sock.requestPairingCode(PHONE);
@@ -150,10 +166,24 @@ async function startWhatsApp() {
     });
 
     sock = socket;
+    pairingReadyPromise = new Promise((resolve) => { resolvePairingReady = resolve; });
     socket.ev.on("creds.update", saveCreds);
 
     socket.ev.on("connection.update", (update) => {
-      const { connection, lastDisconnect } = update;
+      const { connection, lastDisconnect, qr, loginFailure } = update;
+
+      // Baileys requires the first QR challenge before requestPairingCode().
+      if (qr && resolvePairingReady) {
+        resolvePairingReady();
+        resolvePairingReady = null;
+      }
+      if (loginFailure) {
+        console.error("WhatsApp login failure:", JSON.stringify({
+          kind: loginFailure.kind, reason: loginFailure.reason,
+          code: loginFailure.code, message: loginFailure.message,
+          expiresAt: loginFailure.expiresAt,
+        }));
+      }
 
       if (connection === "connecting") {
         console.log("WhatsApp connection: connecting");
@@ -172,6 +202,8 @@ async function startWhatsApp() {
         pairingCode = null;
         const statusCode = lastDisconnect?.error?.output?.statusCode;
         console.log("WhatsApp connection closed. Status:", statusCode || "unknown");
+        const closeError = lastDisconnect?.error;
+        if (closeError) console.error("WhatsApp disconnect details:", closeError.message || String(closeError));
 
         if (statusCode === DisconnectReason.loggedOut) {
           console.error("WhatsApp session logged out. Manual relinking is required; saved auth was not deleted.");
