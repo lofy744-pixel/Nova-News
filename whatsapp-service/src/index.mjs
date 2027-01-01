@@ -228,7 +228,7 @@ async function startWhatsApp() {
 
 
 let NEWS_GROUP_ID = (process.env.NOVA_NEWS_GROUP_ID || "").trim();
-const NEWS_INTERVAL_MINUTES = Math.max(15, Math.min(180, Number(process.env.NEWS_INTERVAL_MINUTES || 30)));
+const NEWS_INTERVAL_MINUTES = 15;
 const NEWS_STATE_FILE = process.env.NEWS_STATE_FILE || "/data/nova-news-state.json";
 const NEWS_CONFIG_FILE = process.env.NEWS_CONFIG_FILE || "/data/nova-news-config.json";
 const NEWS_FEEDS = [
@@ -357,7 +357,7 @@ async function runNewsCycle() {
     }
     const fresh = [...unique.values()]
       .filter((a) => a.timestamp > Date.now() - 24 * 60 * 60 * 1000)
-      .sort((a, b) => b.timestamp - a.timestamp).slice(0, 3);
+      .sort((a, b) => b.timestamp - a.timestamp);
     if (!fresh.length) {
       lastNewsRun = new Date().toISOString();
       lastNewsError = results.every((r) => r.status === "rejected") ? "All news feeds failed" : null;
@@ -365,20 +365,22 @@ async function runNewsCycle() {
     }
     let sentCount = 0;
     for (const article of fresh) {
-      const [imageUrl, shortLink] = await Promise.all([getArticleImage(article), shortenNewsLink(article.link)]);
+      const imageUrl = await getArticleImage(article);
+      if (!imageUrl) {
+        console.warn("NOVA NEWS skipped article because no verified article image was found.");
+        continue;
+      }
+      const shortLink = await shortenNewsLink(article.link);
       const caption = formatNewsCaption(article, shortLink);
-      if (imageUrl) {
-        try {
-          await sock.sendMessage(NEWS_GROUP_ID, { image: { url: imageUrl }, caption });
-        } catch (imageError) {
-          console.warn("NOVA NEWS image send failed; sending text:", imageError?.message || imageError);
-          await sock.sendMessage(NEWS_GROUP_ID, { text: caption });
-        }
-      } else {
-        await sock.sendMessage(NEWS_GROUP_ID, { text: caption });
+      try {
+        await sock.sendMessage(NEWS_GROUP_ID, { image: { url: imageUrl }, caption });
+      } catch (imageError) {
+        console.warn("NOVA NEWS skipped article because its image could not be sent:", imageError?.message || imageError);
+        continue;
       }
       sentNews.add(article.link.split("?")[0]);
       sentCount++;
+      break;
     }
     saveNewsState();
     lastNewsRun = new Date().toISOString();
