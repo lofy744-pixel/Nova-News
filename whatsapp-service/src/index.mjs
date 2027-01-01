@@ -231,6 +231,7 @@ let NEWS_GROUP_ID = (process.env.NOVA_NEWS_GROUP_ID || "").trim();
 const NEWS_INTERVAL_MINUTES = 15;
 const NEWS_STATE_FILE = process.env.NEWS_STATE_FILE || "/data/nova-news-state.json";
 const NEWS_CONFIG_FILE = process.env.NEWS_CONFIG_FILE || "/data/nova-news-config.json";
+const NEWS_IMAGE_FILE = process.env.NEWS_IMAGE_FILE || "/data/nova-news-image.jpg";
 const NEWS_FEEDS = [
   ["العالم", "WORLD"], ["الاقتصاد", "BUSINESS"], ["التكنولوجيا", "TECHNOLOGY"],
   ["العلوم", "SCIENCE"], ["الرياضة", "SPORTS"], ["الصحة", "HEALTH"], ["الترفيه", "ENTERTAINMENT"],
@@ -365,15 +366,15 @@ async function runNewsCycle() {
     }
     let sentCount = 0;
     for (const article of fresh) {
-      const imageUrl = await getArticleImage(article);
-      if (!imageUrl) {
-        console.warn("NOVA NEWS skipped article because no verified article image was found.");
-        continue;
+      if (!fs.existsSync(NEWS_IMAGE_FILE)) {
+        lastNewsError = "NOVA NEWS fixed image has not been uploaded through Telegram yet.";
+        console.warn(lastNewsError);
+        return { success: false, reason: "لم يتم تعيين الصورة الثابتة بعد. أرسل صورة إلى بوت التحكم أولاً." };
       }
       const shortLink = await shortenNewsLink(article.link);
       const caption = formatNewsCaption(article, shortLink);
       try {
-        await sock.sendMessage(NEWS_GROUP_ID, { image: { url: imageUrl }, caption });
+        await sock.sendMessage(NEWS_GROUP_ID, { image: fs.readFileSync(NEWS_IMAGE_FILE), caption });
       } catch (imageError) {
         console.warn("NOVA NEWS skipped article because its image could not be sent:", imageError?.message || imageError);
         continue;
@@ -432,7 +433,7 @@ async function telegramSend(chatId, message) {
 
 async function handleTelegramUpdate(update) {
   const msg = update.message;
-  if (!msg?.text || msg.chat?.type !== "private") return;
+  if (!msg || msg.chat?.type !== "private") return;
   const userId = String(msg.from?.id || "");
   const chatId = msg.chat.id;
   if (!TELEGRAM_ADMIN_IDS.has(userId)) {
@@ -444,7 +445,7 @@ async function handleTelegramUpdate(update) {
   let reply;
   switch ((command || "").split("@")[0].toLowerCase()) {
     case "/start":
-      reply = "مرحباً بك في NOVA NEWS CONTROL 👋\n\n/status — حالة الخدمة\n/sendnow — إرسال الأخبار الآن\n/pause — إيقاف النشر الدوري\n/resume — استئناف النشر\n/groups — عرض مجموعات واتساب\n/setgroup <معرّف المجموعة> — تحديد مجموعة الأخبار\n/pair — طلب رمز ربط واتساب (عند الحاجة)";
+      reply = "مرحباً بك في NOVA NEWS CONTROL 👋\n\n/status — حالة الخدمة\n/sendnow — إرسال الأخبار الآن\n/pause — إيقاف النشر الدوري\n/resume — استئناف النشر\n/groups — عرض مجموعات واتساب\n/setgroup <معرّف المجموعة> — تحديد مجموعة الأخبار\n/pair — طلب رمز ربط واتساب (عند الحاجة)\nأرسل صورة في الخاص لتعيين صورة الأخبار الثابتة.";
       break;
     case "/status":
       reply = "📊 NOVA NEWS STATUS\nواتساب: " + (connected ? "متصل ✅" : "غير متصل ❌") +
