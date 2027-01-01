@@ -498,8 +498,8 @@ async function handleTelegramUpdate(update) {
     }
     case "/setinterval": {
       const minutes = Number(args[0]);
-      if (!/^\\d+$/.test(args[0] || "") || !Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
-        reply = "⚠️ أرسل مدة صحيحة من 1 إلى 1440 دقيقة. مثال:\\n/setinterval 15";
+      if (!/^\d+$/.test(args[0] || "") || !Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
+        reply = "⚠️ أرسل مدة صحيحة من 1 إلى 1440 دقيقة. مثال:\n/setinterval 15";
         break;
       }
       try {
