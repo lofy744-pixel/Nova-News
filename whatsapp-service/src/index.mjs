@@ -268,7 +268,7 @@ function parseRss(xml, category) {
     const source = xmlTag(item, "source") || "مصدر إخباري";
     const parsedDate = Date.parse(xmlTag(item, "pubDate"));
     if (title && link && /^https?:\/\//i.test(link)) {
-      const mediaMatch = item.match(/<(?:media:content|media:thumbnail|enclosure)\\b[^>]*\\burl=["']([^"']+)["'][^>]*>/i);
+      const mediaMatch = item.match(/<(?:media:content|media:thumbnail|enclosure)\b[^>]*\burl=["']([^"']+)["'][^>]*>/i);
       const image = mediaMatch ? xmlText(mediaMatch[1]) : "";
       items.push({ title, link, source, category, image, timestamp: Number.isFinite(parsedDate) ? parsedDate : Date.now() });
     }
@@ -306,7 +306,7 @@ async function fetchNewsFeed(feed) {
 }
 
 async function getArticleImage(article) {
-  if (article.image && /^https?:\\/\\//i.test(article.image)) return article.image;
+  if (article.image && /^https?:\/\//i.test(article.image)) return article.image;
   try {
     const response = await fetch(article.link, {
       headers: { "user-agent": "Mozilla/5.0 (compatible; NOVA-NEWS/1.0)" },
@@ -320,7 +320,7 @@ async function getArticleImage(article) {
       || html.match(/<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i);
     if (!match) return "";
     const imageUrl = new URL(match[1], response.url).toString();
-    return /^https?:\\/\\//i.test(imageUrl) ? imageUrl : "";
+    return /^https?:\/\//i.test(imageUrl) ? imageUrl : "";
   } catch { return ""; }
 }
 
@@ -330,7 +330,7 @@ async function shortenNewsLink(link) {
       signal: AbortSignal.timeout(8000),
     });
     const shortUrl = (await response.text()).trim();
-    if (response.ok && /^https?:\\/\\/is.gd\\//i.test(shortUrl)) return shortUrl;
+    if (response.ok && /^https?:\/\/is.gd\//i.test(shortUrl)) return shortUrl;
   } catch {}
   return link;
 }
