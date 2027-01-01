@@ -441,6 +441,25 @@ async function handleTelegramUpdate(update) {
     return;
   }
 
+  if (Array.isArray(msg.photo) && msg.photo.length) {
+    try {
+      const photo = msg.photo[msg.photo.length - 1];
+      const file = await telegramCall("getFile", { file_id: photo.file_id });
+      if (!file.file_path) throw new Error("Telegram لم يُرجع مسار الصورة.");
+      const response = await fetch("https://api.telegram.org/file/bot" + TELEGRAM_TOKEN + "/" + file.file_path, { signal: AbortSignal.timeout(30000) });
+      if (!response.ok) throw new Error("تعذر تنزيل الصورة من تيليجرام.");
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (!bytes.length || bytes.length > 10 * 1024 * 1024) throw new Error("الصورة فارغة أو أكبر من 10 ميجابايت.");
+      fs.mkdirSync(path.dirname(NEWS_IMAGE_FILE), { recursive: true });
+      fs.writeFileSync(NEWS_IMAGE_FILE, bytes);
+      await telegramSend(chatId, "✅ تم حفظ الصورة الثابتة لـ NOVA NEWS. ستُرفق تلقائياً بكل خبر قادم.");
+    } catch (error) {
+      await telegramSend(chatId, "❌ تعذر حفظ الصورة: " + (error?.message || "خطأ غير معروف"));
+    }
+    return;
+  }
+  if (typeof msg.text !== "string") return;
+
   const [command, ...args] = msg.text.trim().split(/\s+/);
   let reply;
   switch ((command || "").split("@")[0].toLowerCase()) {
