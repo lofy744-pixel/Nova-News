@@ -428,7 +428,7 @@ async function handleTelegramUpdate(update) {
     }
     case "/setgroup": {
       const groupId = (args[0] || "").trim();
-      if (!/^\d+-\d+@g\.us$/.test(groupId)) {
+      if (!/^\d+(?:-\d+)?@g\.us$/.test(groupId)) {
         reply = "أرسل معرّف المجموعة كاملاً بعد الأمر، ويجب أن ينتهي بـ @g.us. مثال:\n/setgroup 123456789-123456@g.us";
         break;
       }
