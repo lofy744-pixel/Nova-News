@@ -228,7 +228,7 @@ async function startWhatsApp() {
 
 
 let NEWS_GROUP_ID = (process.env.NOVA_NEWS_GROUP_ID || "").trim();
-const NEWS_INTERVAL_MINUTES = 15;
+let NEWS_INTERVAL_MINUTES = 15;
 const NEWS_STATE_FILE = process.env.NEWS_STATE_FILE || "/data/nova-news-state.json";
 const NEWS_CONFIG_FILE = process.env.NEWS_CONFIG_FILE || "/data/nova-news-config.json";
 const NEWS_IMAGE_FILE = process.env.NEWS_IMAGE_FILE || "/data/nova-news-image.jpg";
@@ -279,15 +279,31 @@ function parseRss(xml, category) {
 
 function loadNewsState() {
   try {
-    if (!NEWS_GROUP_ID) {
-      const config = JSON.parse(fs.readFileSync(NEWS_CONFIG_FILE, "utf8"));
-      if (typeof config.groupId === "string" && config.groupId.endsWith("@g.us")) NEWS_GROUP_ID = config.groupId;
+    const config = JSON.parse(fs.readFileSync(NEWS_CONFIG_FILE, "utf8"));
+    if (!NEWS_GROUP_ID && typeof config.groupId === "string" && config.groupId.endsWith("@g.us")) NEWS_GROUP_ID = config.groupId;
+    if (Number.isInteger(config.intervalMinutes) && config.intervalMinutes >= 1 && config.intervalMinutes <= 1440) {
+      NEWS_INTERVAL_MINUTES = config.intervalMinutes;
     }
   } catch {}
   try {
     const parsed = JSON.parse(fs.readFileSync(NEWS_STATE_FILE, "utf8"));
     if (Array.isArray(parsed.sent)) sentNews = new Set(parsed.sent.slice(-1500));
   } catch { sentNews = new Set(); }
+}
+
+function saveNewsConfig() {
+  fs.mkdirSync(path.dirname(NEWS_CONFIG_FILE), { recursive: true });
+  const config = { groupId: NEWS_GROUP_ID, intervalMinutes: NEWS_INTERVAL_MINUTES, updatedAt: new Date().toISOString() };
+  const temp = NEWS_CONFIG_FILE + ".tmp";
+  fs.writeFileSync(temp, JSON.stringify(config));
+  fs.renameSync(temp, NEWS_CONFIG_FILE);
+}
+
+function applyNewsInterval(minutes) {
+  NEWS_INTERVAL_MINUTES = minutes;
+  saveNewsConfig();
+  if (newsTimer) clearInterval(newsTimer);
+  newsTimer = setInterval(() => runNewsCycle(), NEWS_INTERVAL_MINUTES * 60 * 1000);
 }
 
 function saveNewsState() {
@@ -464,7 +480,7 @@ async function handleTelegramUpdate(update) {
   let reply;
   switch ((command || "").split("@")[0].toLowerCase()) {
     case "/start":
-      reply = "مرحباً بك في NOVA NEWS CONTROL 👋\n\n/status — حالة الخدمة\n/sendnow — إرسال الأخبار الآن\n/pause — إيقاف النشر الدوري\n/resume — استئناف النشر\n/groups — عرض مجموعات واتساب\n/setgroup <معرّف المجموعة> — تحديد مجموعة الأخبار\n/pair — طلب رمز ربط واتساب (عند الحاجة)\nأرسل صورة في الخاص لتعيين صورة الأخبار الثابتة.";
+      reply = "مرحباً بك في NOVA NEWS CONTROL 👋\n\n/status — حالة الخدمة\n/sendnow — إرسال الأخبار الآن\n/pause — إيقاف النشر الدوري\n/resume — استئناف النشر\n/groups — عرض مجموعات واتساب\n/setgroup <معرّف المجموعة> — تحديد مجموعة الأخبار\n/setinterval <دقائق> — تغيير مدة النشر (1 إلى 1440 دقيقة)\n/pair — طلب رمز ربط واتساب (عند الحاجة)\nأرسل صورة في الخاص لتعيين صورة الأخبار الثابتة.";
       break;
     case "/status":
       reply = "📊 NOVA NEWS STATUS\nواتساب: " + (connected ? "متصل ✅" : "غير متصل ❌") +
@@ -478,6 +494,21 @@ async function handleTelegramUpdate(update) {
     case "/sendnow": {
       const result = await runNewsCycle();
       reply = result.success ? "✅ اكتملت دورة الأخبار. عدد الأخبار المرسلة: " + (result.sent ?? 0) : "⚠️ تعذر الإرسال: " + result.reason;
+      break;
+    }
+    case "/setinterval": {
+      const minutes = Number(args[0]);
+      if (!/^\\d+$/.test(args[0] || "") || !Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
+        reply = "⚠️ أرسل مدة صحيحة من 1 إلى 1440 دقيقة. مثال:\\n/setinterval 15";
+        break;
+      }
+      try {
+        applyNewsInterval(minutes);
+        reply = "✅ تم تغيير مدة النشر وحفظها: خبر واحد كل " + minutes + " دقيقة.";
+        console.log("NOVA NEWS interval updated to " + minutes + " minutes.");
+      } catch (error) {
+        reply = "❌ تعذر حفظ مدة النشر: " + (error?.message || String(error));
+      }
       break;
     }
     case "/pause":
@@ -504,8 +535,8 @@ async function handleTelegramUpdate(update) {
       }
       try {
         fs.mkdirSync(path.dirname(NEWS_CONFIG_FILE), { recursive: true });
-        fs.writeFileSync(NEWS_CONFIG_FILE, JSON.stringify({ groupId, updatedAt: new Date().toISOString() }));
         NEWS_GROUP_ID = groupId;
+        saveNewsConfig();
         process.env.NOVA_NEWS_GROUP_ID = groupId;
         reply = "✅ تم تعيين مجموعة الأخبار وحفظها بشكل دائم على مساحة بيانات الخدمة.";
         console.log("NOVA NEWS group configuration saved.");
