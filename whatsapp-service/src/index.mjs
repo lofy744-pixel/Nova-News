@@ -268,7 +268,9 @@ function parseRss(xml, category) {
     const source = xmlTag(item, "source") || "مصدر إخباري";
     const parsedDate = Date.parse(xmlTag(item, "pubDate"));
     if (title && link && /^https?:\/\//i.test(link)) {
-      items.push({ title, link, source, category, timestamp: Number.isFinite(parsedDate) ? parsedDate : Date.now() });
+      const mediaMatch = item.match(/<(?:media:content|media:thumbnail|enclosure)\\b[^>]*\\burl=["']([^"']+)["'][^>]*>/i);
+      const image = mediaMatch ? xmlText(mediaMatch[1]) : "";
+      items.push({ title, link, source, category, image, timestamp: Number.isFinite(parsedDate) ? parsedDate : Date.now() });
     }
   }
   return items;
@@ -303,16 +305,40 @@ async function fetchNewsFeed(feed) {
   return parseRss(await response.text(), feed.label);
 }
 
-function formatNewsDigest(items) {
-  const lines = ["🌍 *NOVA NEWS | موجز الأخبار العالمية*",
-    "🕒 " + new Date().toLocaleString("ar-EG", { timeZone: "Africa/Cairo" }), ""];
-  items.forEach((item, index) => {
-    lines.push((index + 1) + ") *" + item.title + "*");
-    lines.push("🏷️ " + item.category + " | " + item.source);
-    lines.push("🔗 " + item.link, "");
-  });
-  lines.push("المصادر: أخبار Google والمؤسسات الإخبارية | افتح الرابط للاطلاع على الخبر الأصلي.");
-  return lines.join("\n").slice(0, 3900);
+async function getArticleImage(article) {
+  if (article.image && /^https?:\\/\\//i.test(article.image)) return article.image;
+  try {
+    const response = await fetch(article.link, {
+      headers: { "user-agent": "Mozilla/5.0 (compatible; NOVA-NEWS/1.0)" },
+      redirect: "follow",
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) return "";
+    const html = (await response.text()).slice(0, 700000);
+    const match = html.match(/<meta[^>]+(?:property|name)=["']og:image["'][^>]+content=["']([^"']+)["']/i)
+      || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']og:image["']/i)
+      || html.match(/<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i);
+    if (!match) return "";
+    const imageUrl = new URL(match[1], response.url).toString();
+    return /^https?:\\/\\//i.test(imageUrl) ? imageUrl : "";
+  } catch { return ""; }
+}
+
+async function shortenNewsLink(link) {
+  try {
+    const response = await fetch("https://is.gd/create.php?format=simple&url=" + encodeURIComponent(link), {
+      signal: AbortSignal.timeout(8000),
+    });
+    const shortUrl = (await response.text()).trim();
+    if (response.ok && /^https?:\\/\\/is.gd\\//i.test(shortUrl)) return shortUrl;
+  } catch {}
+  return link;
+}
+
+function formatNewsCaption(item, shortLink) {
+  return "🌍 *NOVA NEWS*\n\n📰 *" + item.title + "*\n\n🏷️ " + item.category +
+    "\n🗞️ المصدر: " + item.source + "\n🔗 " + shortLink +
+    "\n\n🌐 أخبار العالم بين يديك";
 }
 
 async function runNewsCycle() {
@@ -337,13 +363,28 @@ async function runNewsCycle() {
       lastNewsError = results.every((r) => r.status === "rejected") ? "All news feeds failed" : null;
       return { success: true, sent: 0, message: "No new articles" };
     }
-    await sock.sendMessage(NEWS_GROUP_ID, { text: formatNewsDigest(fresh) });
-    for (const article of fresh) sentNews.add(article.link.split("?")[0]);
+    let sentCount = 0;
+    for (const article of fresh) {
+      const [imageUrl, shortLink] = await Promise.all([getArticleImage(article), shortenNewsLink(article.link)]);
+      const caption = formatNewsCaption(article, shortLink);
+      if (imageUrl) {
+        try {
+          await sock.sendMessage(NEWS_GROUP_ID, { image: { url: imageUrl }, caption });
+        } catch (imageError) {
+          console.warn("NOVA NEWS image send failed; sending text:", imageError?.message || imageError);
+          await sock.sendMessage(NEWS_GROUP_ID, { text: caption });
+        }
+      } else {
+        await sock.sendMessage(NEWS_GROUP_ID, { text: caption });
+      }
+      sentNews.add(article.link.split("?")[0]);
+      sentCount++;
+    }
     saveNewsState();
     lastNewsRun = new Date().toISOString();
     lastNewsError = null;
-    console.log("NOVA NEWS published " + fresh.length + " new articles.");
-    return { success: true, sent: fresh.length };
+    console.log("NOVA NEWS published " + sentCount + " articles with image lookup.");
+    return { success: true, sent: sentCount };
   } catch (error) {
     lastNewsError = error?.message || String(error);
     console.error("NOVA NEWS cycle failed:", lastNewsError);
