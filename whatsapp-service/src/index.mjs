@@ -33,7 +33,7 @@ let registered = false;
 let pairingCode = null;
 let pairingError = null;
 let reconnectTimer = null;
-let pairingTimer = null;
+let lastPairingRequestAt = 0;
 let starting = false;
 
 const logger = pino({ level: "silent" });
@@ -72,6 +72,10 @@ async function requestPairingCode() {
   if (!sock || connected || registered) {
     throw new Error("Pairing is not available in the current connection state.");
   }
+  if (Date.now() - lastPairingRequestAt < 5 * 60 * 1000) {
+    throw new Error("Pairing is temporarily rate-limited. Wait at least 5 minutes before trying again.");
+  }
+  lastPairingRequestAt = Date.now();
   pairingError = null;
   pairingCode = null;
   const code = await sock.requestPairingCode(PHONE);
@@ -164,10 +168,6 @@ async function startWhatsApp() {
       }
 
       if (connection === "close") {
-        if (pairingTimer) {
-          clearTimeout(pairingTimer);
-          pairingTimer = null;
-        }
         connected = false;
         pairingCode = null;
         const statusCode = lastDisconnect?.error?.output?.statusCode;
@@ -188,23 +188,14 @@ async function startWhatsApp() {
       }
     });
 
-    if (!registered) {
-      pairingTimer = setTimeout(async () => {
-        try {
-          await requestPairingCode();
-        } catch (error) {
-          pairingError = error?.message || String(error);
-          console.error("Pairing code request failed:", pairingError);
-        }
-      }, 5000);
-    }
+    // Pairing is intentionally manual to prevent repeated requests and rate limits.
   } finally {
     starting = false;
   }
 }
 
 
-const NEWS_GROUP_ID = (process.env.NOVA_NEWS_GROUP_ID || "").trim();
+let NEWS_GROUP_ID = (process.env.NOVA_NEWS_GROUP_ID || "").trim();
 const NEWS_INTERVAL_MINUTES = Math.max(15, Math.min(180, Number(process.env.NEWS_INTERVAL_MINUTES || 30)));
 const NEWS_STATE_FILE = process.env.NEWS_STATE_FILE || "/data/nova-news-state.json";
 const NEWS_FEEDS = [
@@ -217,6 +208,7 @@ const NEWS_FEEDS = [
 
 let newsTimer = null;
 let newsBusy = false;
+let newsPaused = false;
 let lastNewsRun = null;
 let lastNewsError = null;
 let sentNews = new Set();
@@ -285,6 +277,7 @@ function formatNewsDigest(items) {
 }
 
 async function runNewsCycle() {
+  if (newsPaused) return { success: false, reason: "paused" };
   if (newsBusy) return { success: false, reason: "busy" };
   if (!NEWS_GROUP_ID || !NEWS_GROUP_ID.endsWith("@g.us")) return { success: false, reason: "NOVA_NEWS_GROUP_ID is not configured" };
   if (!sock || !connected) return { success: false, reason: "WhatsApp is not connected" };
@@ -320,7 +313,7 @@ async function runNewsCycle() {
 }
 
 app.get("/news/status", (_req, res) => {
-  res.json({ enabled: Boolean(NEWS_GROUP_ID), groupConfigured: Boolean(NEWS_GROUP_ID),
+  res.json({ enabled: Boolean(NEWS_GROUP_ID) && !newsPaused, paused: newsPaused, groupConfigured: Boolean(NEWS_GROUP_ID),
     intervalMinutes: NEWS_INTERVAL_MINUTES, lastRun: lastNewsRun, lastError: lastNewsError,
     connected, sentHistoryCount: sentNews.size });
 });
@@ -330,19 +323,140 @@ app.post("/news/run", async (_req, res) => {
   res.status(result.success ? 200 : 503).json(result);
 });
 
-function startNewsScheduler() {
-  loadNewsState();
-  if (!NEWS_GROUP_ID) {
-    console.log("NOVA NEWS scheduler is waiting for NOVA_NEWS_GROUP_ID.");
+
+// Telegram control bot. Only explicitly listed Telegram user IDs can issue commands.
+const TELEGRAM_TOKEN = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
+const TELEGRAM_ADMIN_IDS = new Set((process.env.TELEGRAM_ADMIN_IDS || "").split(",").map((v) => v.trim()).filter(Boolean));
+let telegramOffset = 0;
+let telegramBackoff = 3000;
+let telegramLoopStarted = false;
+
+async function telegramCall(method, payload = {}) {
+  if (!TELEGRAM_TOKEN) throw new Error("Telegram bot token is not configured.");
+  const response = await fetch("https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/" + method, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(35000),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.ok) throw new Error("Telegram API request failed (" + method + ").");
+  return data.result;
+}
+
+async function telegramSend(chatId, message) {
+  return telegramCall("sendMessage", { chat_id: chatId, text: message, disable_web_page_preview: true });
+}
+
+async function handleTelegramUpdate(update) {
+  const msg = update.message;
+  if (!msg?.text || msg.chat?.type !== "private") return;
+  const userId = String(msg.from?.id || "");
+  const chatId = msg.chat.id;
+  if (!TELEGRAM_ADMIN_IDS.has(userId)) {
+    await telegramSend(chatId, "⛔ غير مصرح لك باستخدام لوحة تحكم NOVA NEWS.");
     return;
   }
+
+  const [command, ...args] = msg.text.trim().split(/\\s+/);
+  let reply;
+  switch ((command || "").split("@")[0].toLowerCase()) {
+    case "/start":
+      reply = "مرحباً بك في NOVA NEWS CONTROL 👋\\n\\n/status — حالة الخدمة\\n/sendnow — إرسال الأخبار الآن\\n/pause — إيقاف النشر الدوري\\n/resume — استئناف النشر\\n/groups — عرض مجموعات واتساب\\n/setgroup <معرّف المجموعة> — تحديد مجموعة الأخبار\\n/pair — طلب رمز ربط واتساب (عند الحاجة)";
+      break;
+    case "/status":
+      reply = "📊 NOVA NEWS STATUS\\nواتساب: " + (connected ? "متصل ✅" : "غير متصل ❌") +
+        "\\nالحساب مسجل: " + (registered ? "نعم" : "لا") +
+        "\\nمجموعة الأخبار: " + (NEWS_GROUP_ID || "غير محددة") +
+        "\\nالنشر الدوري: " + (newsPaused ? "متوقف مؤقتاً" : "مفعّل") +
+        "\\nالفاصل: " + NEWS_INTERVAL_MINUTES + " دقيقة" +
+        "\\nآخر تشغيل: " + (lastNewsRun || "لم يعمل بعد") +
+        "\\nآخر خطأ: " + (lastNewsError || "لا يوجد");
+      break;
+    case "/sendnow": {
+      const result = await runNewsCycle();
+      reply = result.success ? "✅ اكتملت دورة الأخبار. عدد الأخبار المرسلة: " + (result.sent ?? 0) : "⚠️ تعذر الإرسال: " + result.reason;
+      break;
+    }
+    case "/pause":
+      newsPaused = true;
+      reply = "⏸️ تم إيقاف النشر الدوري مؤقتاً. يمكنك استخدام /resume لاستئنافه.";
+      break;
+    case "/resume":
+      newsPaused = false;
+      reply = "▶️ تم استئناف النشر الدوري.";
+      break;
+    case "/groups": {
+      if (!sock || !connected) { reply = "⚠️ واتساب غير متصل حالياً."; break; }
+      const groups = await sock.groupFetchAllParticipating();
+      const list = Object.values(groups).sort((a, b) => (a.subject || "").localeCompare(b.subject || ""));
+      reply = list.length ? "👥 مجموعات واتساب:\\n" + list.map((g) => (g.subject || "مجموعة دون اسم") + "\\n" + g.id).join("\\n\\n") : "لم يتم العثور على مجموعات.";
+      if (reply.length > 3900) reply = reply.slice(0, 3900) + "\\n…";
+      break;
+    }
+    case "/setgroup": {
+      const groupId = (args[0] || "").trim();
+      if (!/^\\d+-\\d+@g\\.us$/.test(groupId)) {
+        reply = "أرسل معرّف المجموعة كاملاً بعد الأمر، ويجب أن ينتهي بـ @g.us. مثال:\\n/setgroup 123456789-123456@g.us";
+        break;
+      }
+      NEWS_GROUP_ID = groupId;
+      process.env.NOVA_NEWS_GROUP_ID = groupId;
+      reply = "✅ تم تعيين مجموعة الأخبار أثناء تشغيل الخدمة. سيبقى الإعداد حتى إعادة تشغيل الخدمة؛ أضف NOVA_NEWS_GROUP_ID في متغيرات الاستضافة لحفظه دائماً.";
+      break;
+    }
+    case "/pair": {
+      if (registered || connected) { reply = "ℹ️ حساب واتساب مسجل أو متصل بالفعل؛ لا حاجة لرمز اقتران."; break; }
+      try {
+        const code = await requestPairingCode();
+        reply = "🔐 رمز ربط واتساب الخاص بك:\\n" + code + "\\n\\nأدخله في واتساب من الأجهزة المرتبطة. لا تشاركه مع أي شخص.";
+      } catch (error) {
+        reply = "⚠️ تعذر طلب رمز الربط: " + (error?.message || "خطأ غير معروف");
+      }
+      break;
+    }
+    default:
+      reply = "أمر غير معروف. أرسل /start لعرض الأوامر.";
+  }
+  await telegramSend(chatId, reply);
+}
+
+async function startTelegramBot() {
+  if (!TELEGRAM_TOKEN || telegramLoopStarted) return;
+  if (!TELEGRAM_ADMIN_IDS.size) {
+    console.error("Telegram bot is disabled: TELEGRAM_ADMIN_IDS is empty.");
+    return;
+  }
+  telegramLoopStarted = true;
+  console.log("NOVA NEWS Telegram control bot is starting.");
+  while (true) {
+    try {
+      const updates = await telegramCall("getUpdates", { offset: telegramOffset, timeout: 25, allowed_updates: ["message"] });
+      telegramBackoff = 3000;
+      for (const update of updates) {
+        telegramOffset = update.update_id + 1;
+        try { await handleTelegramUpdate(update); }
+        catch (error) { console.error("Telegram update handling failed:", error?.message || error); }
+      }
+    } catch (error) {
+      console.error("Telegram polling temporarily failed.");
+      await new Promise((resolve) => setTimeout(resolve, telegramBackoff));
+      telegramBackoff = Math.min(30000, telegramBackoff * 2);
+    }
+  }
+}
+
+function startNewsScheduler() {
+  loadNewsState();
   if (newsTimer) clearInterval(newsTimer);
-  setTimeout(() => runNewsCycle(), 20000);
+  if (NEWS_GROUP_ID) setTimeout(() => runNewsCycle(), 20000);
+  else console.log("NOVA NEWS scheduler is waiting for NOVA_NEWS_GROUP_ID.");
   newsTimer = setInterval(() => runNewsCycle(), NEWS_INTERVAL_MINUTES * 60 * 1000);
-  console.log("NOVA NEWS scheduler enabled: every " + NEWS_INTERVAL_MINUTES + " minutes.");
+  if (NEWS_GROUP_ID) console.log("NOVA NEWS scheduler enabled: every " + NEWS_INTERVAL_MINUTES + " minutes.");
 }
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`NOVA NEWS WhatsApp service listening on port ${PORT}`);
   startWhatsApp().catch((error) => console.error("WhatsApp startup failed:", error?.message || error));
   startNewsScheduler();
+  startTelegramBot().catch(() => console.error("Telegram bot stopped unexpectedly."));
 });
