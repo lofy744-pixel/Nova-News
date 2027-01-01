@@ -255,7 +255,7 @@ function xmlText(value = "") {
 }
 
 function xmlTag(block, tag) {
-  const match = block.match(new RegExp("<" + tag + "(?:\s[^>]*)?>([\s\S]*?)</" + tag + ">", "i"));
+  const match = block.match(new RegExp("<" + tag + "(?:\\s[^>]*)?>([\\s\\S]*?)</" + tag + ">", "i"));
   return match ? xmlText(match[1]) : "";
 }
 
