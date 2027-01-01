@@ -230,6 +230,7 @@ async function startWhatsApp() {
 let NEWS_GROUP_ID = (process.env.NOVA_NEWS_GROUP_ID || "").trim();
 const NEWS_INTERVAL_MINUTES = Math.max(15, Math.min(180, Number(process.env.NEWS_INTERVAL_MINUTES || 30)));
 const NEWS_STATE_FILE = process.env.NEWS_STATE_FILE || "/data/nova-news-state.json";
+const NEWS_CONFIG_FILE = process.env.NEWS_CONFIG_FILE || "/data/nova-news-config.json";
 const NEWS_FEEDS = [
   ["العالم", "WORLD"], ["الاقتصاد", "BUSINESS"], ["التكنولوجيا", "TECHNOLOGY"],
   ["العلوم", "SCIENCE"], ["الرياضة", "SPORTS"], ["الصحة", "HEALTH"], ["الترفيه", "ENTERTAINMENT"],
@@ -274,6 +275,12 @@ function parseRss(xml, category) {
 }
 
 function loadNewsState() {
+  try {
+    if (!NEWS_GROUP_ID) {
+      const config = JSON.parse(fs.readFileSync(NEWS_CONFIG_FILE, "utf8"));
+      if (typeof config.groupId === "string" && config.groupId.endsWith("@g.us")) NEWS_GROUP_ID = config.groupId;
+    }
+  } catch {}
   try {
     const parsed = JSON.parse(fs.readFileSync(NEWS_STATE_FILE, "utf8"));
     if (Array.isArray(parsed.sent)) sentNews = new Set(parsed.sent.slice(-1500));
@@ -432,9 +439,17 @@ async function handleTelegramUpdate(update) {
         reply = "أرسل معرّف المجموعة كاملاً بعد الأمر، ويجب أن ينتهي بـ @g.us. مثال:\n/setgroup 123456789-123456@g.us";
         break;
       }
-      NEWS_GROUP_ID = groupId;
-      process.env.NOVA_NEWS_GROUP_ID = groupId;
-      reply = "✅ تم تعيين مجموعة الأخبار أثناء تشغيل الخدمة. سيبقى الإعداد حتى إعادة تشغيل الخدمة؛ أضف NOVA_NEWS_GROUP_ID في متغيرات الاستضافة لحفظه دائماً.";
+      try {
+        fs.mkdirSync(path.dirname(NEWS_CONFIG_FILE), { recursive: true });
+        fs.writeFileSync(NEWS_CONFIG_FILE, JSON.stringify({ groupId, updatedAt: new Date().toISOString() }));
+        NEWS_GROUP_ID = groupId;
+        process.env.NOVA_NEWS_GROUP_ID = groupId;
+        reply = "✅ تم تعيين مجموعة الأخبار وحفظها بشكل دائم على مساحة بيانات الخدمة.";
+        console.log("NOVA NEWS group configuration saved.");
+      } catch (error) {
+        reply = "❌ تعذر حفظ مجموعة الأخبار: " + (error?.message || String(error));
+        console.error("NOVA NEWS group configuration save failed:", error);
+      }
       break;
     }
     case "/pair": {
