@@ -471,7 +471,7 @@ async function startTelegramBot() {
         catch (error) { console.error("Telegram update handling failed:", error?.message || error); }
       }
     } catch (error) {
-      console.error("Telegram polling temporarily failed.");
+      console.error("Telegram polling temporarily failed:", error?.message || error);
       await new Promise((resolve) => setTimeout(resolve, telegramBackoff));
       telegramBackoff = Math.min(30000, telegramBackoff * 2);
     }
